@@ -1,0 +1,48 @@
+{
+  "summary": "Re-tested CarDr after the SCANS count bug fix (demo exclusion + US/Eastern day boundary + APP vs APP+SDK split). All 9 new count-correctness tests pass; values match direct MySQL queries exactly. Frontend dashboard verified end-to-end: header shows '(APP + SDK SCANS = 889)', SCANS card = 889, SCANS TOTAL = 130,198, dates default to ET today (2026-06-25), scan row times in ET ('03:02 PM'), charts/table/pagination working.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_count_fix.py",
+    "/app/backend/tests/test_cardr_backend.py",
+    "/app/test_reports/pytest/count_fix.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py period_where() correctly composes NOT_DEMO (is_deleted=0 AND is_demo_scan=0) + ET_DATE BETWEEN — verified against MySQL.",
+    "scans_total intentionally ignores demo flag (uses only is_deleted=0 AND partner_sdk_id IS NULL). Matches the requested all-time-app definition (~130k) but does include historical demo rows by design; flag if business definition changes.",
+    "codes_detected (SUM total_dtc_WOH) and cars_with_code_resets are still computed across APP+SDK combined within the period (only NOT_DEMO + ET date applied, no APP_ONLY/SDK_ONLY split). If product wants these split too, update period_where() callers; currently consistent with prior behavior.",
+    "scans_detail also uses period_where() without APP_ONLY restriction — table shows APP+SDK rows for the period (total in /api/dashboard/scans = app_plus_sdk). Confirm this is desired vs scans_period in the SCANS card."
+  ],
+  "verification_numbers": {
+    "et_today": "2026-06-25",
+    "api_scans_period": 888,
+    "mysql_app_only_et_today": 888,
+    "api_scans_sdk": 0,
+    "api_app_plus_sdk": 888,
+    "api_scans_total": 130197,
+    "mysql_app_lifetime": 130197,
+    "old_buggy_utc_plus_demo_count": 1055,
+    "frontend_header_value_at_browser_test": 889,
+    "frontend_scans_card": 889,
+    "frontend_scans_total_card": "130,198",
+    "scan_row_datetime_example_et": "06-25-2026 03:02 PM (ET, UTC was 19h -> ET 15h, correct -4h offset)"
+  },
+  "updated_files": [
+    "/app/backend/tests/test_count_fix.py (new)"
+  ],
+  "success_rate": {"backend": "100% (9/9 count-fix tests; 18/18 original regression also pass)", "frontend": "100% (login, header total, all stat cards, charts, table, pagination, ET date defaults all verified)"},
+  "test_credentials": "parry@cardr.com / demo123",
+  "seed_data_creation": "None (read-only app)",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Count fix is verified. API endpoints: /api/dashboard/stats returns scans_period (app only, ET date, demo excluded), scans_sdk (sdk only, ET, demo excluded), app_plus_sdk (sum), scans_total (lifetime, app only, demo NOT excluded by design). /api/dashboard/scans datetime values are formatted in America/New_York. /api/filters.server_today is ET date. Live RDS data grows over time so allow small drift between API and direct SQL queries (tests use diff <= 50). DBUtils PooledDB pooling from iteration_1 is working — no 500s observed in this run.",
+  "rca of the issue": "Original bug: dashboard /api/dashboard/stats SCANS count was inflated to ~1027 because (1) date filter used UTC DATE(s.created)=CURDATE() instead of US/Eastern day boundary, and (2) demo scans (is_demo_scan=1) were counted. Fix in /app/backend/server.py introduced constants ET_DATE = DATE(CONVERT_TZ(s.created,'+00:00','America/New_York')), NOT_DEMO = is_deleted=0 AND is_demo_scan=0, APP_ONLY = partner_sdk_id IS NULL, SDK_ONLY = partner_sdk_id IS NOT NULL, and period_where() that always applies NOT_DEMO + ET_DATE BETWEEN. date_bounds() defaults today to America/New_York date. scans_period now uses APP_ONLY; header uses scans_period+scans_sdk (app_plus_sdk). Frontend Dashboard.jsx pulls server_today from /api/filters to default date inputs in ET; header binds stats.app_plus_sdk. Verified: API scans_period=888 == direct SQL 888 (exact); old UTC+demo count=1055 > new ET+non-demo=888 confirming demo + tz now excluded."
+}

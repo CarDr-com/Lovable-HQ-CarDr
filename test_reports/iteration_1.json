@@ -1,0 +1,49 @@
+{
+  "summary": "Tested CarDr Scan Intelligence end-to-end. Backend: 18 pytest cases, all pass on retry (3 flaky 500s on first run due to MySQL connect timeouts under concurrent xdist load). Frontend: login + wrong-password + auth-guard + stat cards (live values 1015 / 139026 / 79 / 2319 / location list) + both charts + scan table (25 rows) + pagination all working. Observed dev-server runtime-error overlay after a few /api 500s during date-range filter, which blocked some later clicks.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/dashboard/stats, /api/dashboard/scans-by-partner, /api/filters", "issue": "Intermittent 500 due to pymysql connect timeout (connect_timeout=12s). Each request opens a fresh MySQL connection; under 2-3 concurrent calls (Promise.all from Dashboard + xdist parallel tests) ~15-20% requests fail with OperationalError 2003 'timed out'. No connection pooling."},
+      {"endpoint": "/api/dashboard/* error responses", "issue": "On MySQL failure FastAPI returns generic 500 with no detail; frontend has no graceful handling so data goes stale silently."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Dashboard (axios)", "issue": "When /api/dashboard/* returns 500 (MySQL timeout) there is no user-visible error/toast; stat cards and table just keep stale data. Promise.all in loadAggregates swallows the rejection only via finally, no .catch.", "selector": "Dashboard.jsx loadAggregates / loadScans", "priority": "MEDIUM"},
+      {"component": "Dev server", "issue": "webpack-dev-server-client-overlay appears on any uncaught axios 500 and intercepts pointer events, blocking subsequent clicks in preview env. Not a production bug but it disrupts the preview UX. Consider craco devServer.client.overlay = false.", "selector": "#webpack-dev-server-client-overlay", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Date-range filter + Search", "issue": "After clicking Search with 2024-01-01..2024-12-31, multiple backend 500s observed; UI did not surface them. Retrying succeeds (MySQL flakiness).", "affected_selectors": ["[data-testid=search-button]", "[data-testid=stat-scans]"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_cardr_backend.py",
+    "/app/test_reports/pytest/cardr_backend.xml"
+  ],
+  "action_items": [
+    "Add MySQL connection pooling (DBUtils PooledDB or sqlalchemy with pool_pre_ping) instead of opening a new pymysql.connect() per request. This will eliminate the intermittent 500/2003 connect-timeout errors under concurrent load.",
+    "Add user-facing error state in Dashboard.jsx for /api/dashboard/* failures (toast or inline banner) so users notice when stats/charts/table failed to refresh.",
+    "Optionally disable webpack dev-server error overlay in craco.config.js (devServer.client.overlay = { errors: false }) so transient API errors don't block clicks in preview.",
+    "Consider widening pymysql connect_timeout (currently 12s) and adding retry-on-OperationalError(2003) in fetch_one/fetch_all helpers."
+  ],
+  "critical_code_review_comments": [
+    "server.py: every request opens a fresh MySQL connection — no pooling. Causes flaky 500s and slow first-byte.",
+    "server.py: dashboard endpoints are sync def but call FastAPI which then offloads to threadpool — fine, but combined with no pooling each /api/dashboard/* request pays full TCP+TLS handshake to RDS.",
+    "server.py: returning HTTP 500 with bare exception bubbles raw pymysql traceback to logs; consider try/except around fetch_* with a 503/502 + clean detail.",
+    "server.py:268-271 search clause uses LIKE on s.year (INT) — works via implicit cast but is slow on 139k rows; consider numeric match for year.",
+    "Dashboard.jsx loadAggregates: Promise.all has no .catch — one failing call (e.g., scans-by-partner) clears the loading flag but leaves previous state silently; users can't tell data is stale.",
+    "AuthContext.js: token = localStorage.getItem(...) read at render is captured once at first mount; subsequent logins reset state via login() which is fine, but the dependency array [token] only re-runs when component remounts since useState doesn't re-read storage.",
+    "api.js interceptor: on 401 hard-navigates to /login via window.location.href — fine but cancels any in-flight Promise.all without surfacing the error."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_cardr_backend.py (new)"
+  ],
+  "success_rate": {"backend": "100% (18/18 on retry; 15/18 on first run due to flaky MySQL connect)", "frontend": "~90% (login, auth-guard, stats, charts, table, pagination work; filter date-range produced transient 500s)"},
+  "test_credentials": "parry@cardr.com / demo123 (per /app/memory/test_credentials.md)",
+  "seed_data_creation": "None — read-only app, MongoDB seeds admin on startup (verified working).",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend uses pymysql against live RDS prod_obdiq_db (~139k scans). Each request opens a fresh connection — expect occasional 500s with 'Can't connect to MySQL server ... timed out' under parallel load. Use pytest --no-header -p no:xdist (or -p no:cacheprovider) sequentially if flakiness recurs. Frontend stores JWT in localStorage key 'cardr_token'. Filters use type=date inputs (YYYY-MM-DD internally). The webpack dev-server overlay can intercept clicks in preview env after a 500; dismiss with page.keyboard.press('Escape') or click the close button before continuing.",
+  "rca of the issue": "MySQL 500s — RCA: server.py opens a brand-new pymysql.connect() for every fetch_all/fetch_one call (no pool). Dashboard.jsx fires 3 concurrent /api/dashboard/* calls via Promise.all + 1 /api/dashboard/scans; that triggers 4 fresh TCP/TLS handshakes to AWS RDS within the same second. Some handshakes exceed the 12s connect_timeout and raise OperationalError(2003) → FastAPI 500. Mitigation: introduce a connection pool (DBUtils PooledDB(creator=pymysql, mincached=2, maxcached=8) or a singleton long-lived connection guarded by a lock); also increase connect_timeout to 25s and wrap fetch_* with one retry on 2003."
+}

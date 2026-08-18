@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 5 — verified the Cloudflare 520 resilience fix and the real-logo requirement. Backend: 12/12 pytest tests pass in test_iter5_520_fix.py — (1) GET /api/ returns 200 in <2s, (2) login (parry@cardr.com/demo123) returns 200 + access_token while RDS is unreachable, (3) GET /api/auth/me with token returns 200, (4) all 6 dashboard endpoints return clean 401 without token, (5) GET /api/dashboard/stats returns clean HTTP 503 JSON {detail:'Database temporarily unavailable. Please retry.'} in <20s (single request, no hang/500/502/520), (6) under 8 concurrent /api/dashboard/stats calls (which 503/hang since RDS is unreachable), GET /api/ STILL returns 200 in <3s on 3 consecutive samples — the 520-fix holds, the origin does not blackhole, (7) GET /cardr_logo.png returns 200 with content-type image/png and valid PNG magic bytes (348x48). Frontend (Playwright on the live preview URL): login page renders <img data-testid='cardr-logo' src='/cardr_logo.png'> with naturalWidth=348 (real PNG, not a lucide Car SVG — 0 lucide-car SVGs on the page); after login (parry@cardr.com/demo123) the user is navigated to /, the sidebar shows the same <img src='/cardr_logo.png'> data-testid='cardr-logo', the dashboard shell (sidebar, header, stat cards header-total-scans / stat-total-scans, scan-table) renders without a white-screen crash even though all data endpoints 503. Stat cards display 0 values gracefully. Minor UX: trend charts show perpetual 'Loading...' text instead of an error/empty state when their endpoint 503s — not a crash, just a suboptimal degraded state.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/dashboard/stats (under concurrent load)", "issue": "When 8 concurrent calls hit the dead RDS simultaneously, individual responses sometimes come back as 502 from the Kubernetes ingress (upstream read timeout) rather than the application-level 503. The /api/ root is unaffected and stays <3s, so the 520-fix spec is satisfied, but the ingress 502 under burst is worth noting. Observed mix in one run: [503,503,503,502,502]. Possible mitigation: lower MySQL connect_timeout further (e.g., 3s) or move dashboard endpoints to async with an asyncio.wait_for() guard, so each request finishes well under the ingress upstream-timeout."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Dashboard data load with DB down", "issue": "DailyScanTrend and MonthlyScanVolume cards remain in a 'Loading...' state forever when their endpoints 503 — there is no toast and no 'Could not load data' empty state. Not a crash; the rest of the shell renders fine.", "affected_selectors": ["DailyScanTrend chart container", "MonthlyScanVolume chart container"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter5_520_fix.py",
+    "/app/test_reports/pytest/iter5.xml"
+  ],
+  "action_items": [
+    "(Optional polish) Add a useEffect-driven error/empty state to DailyScanTrend and MonthlyScanVolume cards so a 503 from /api/dashboard/daily-trend or /monthly-trend renders 'Could not load data — retry' instead of a stuck 'Loading...' spinner.",
+    "(Optional infra) Lower MYSQL_CFG connect_timeout to ~3s OR convert the dashboard endpoints to async + asyncio.wait_for to ensure the application-level 503 fires before the ingress upstream-timeout kicks in, eliminating the occasional 502 under bursty DB-down load."
+  ],
+  "critical_code_review_comments": [
+    "server.py: MYSQL_CFG connect_timeout=5/read_timeout=20 + _run() retry=2 with 0.15s sleep gives a worst-case single-request degraded latency of ~10.3s — verified empirically (~12s observed). Good fail-fast behavior for a single request.",
+    "server.py: get_pool() PooledDB mincached=0 is the right call — backend boots without touching RDS, so the origin always comes up even when the customer's AWS SG hasn't whitelisted our egress IP.",
+    "server.py: @app.exception_handler(pymysql.err.MySQLError) -> JSONResponse 503 with stable detail string is clean. Verified body == {'detail': 'Database temporarily unavailable. Please retry.'}.",
+    "server.py: '/api/' is async def + DB-free — that's why concurrent dashboard load doesn't block the root endpoint (sync routes go to anyio threadpool; async /api/ stays on the main loop).",
+    "Concern: dashboard endpoints are still sync `def` with blocking pymysql. Under high burst (8+ concurrent) the anyio threadpool can saturate AND the ingress upstream-timeout can fire before our 10s fail-fast — explaining the 502 stragglers in the burst test. Moving these to async with aiomysql, or wrapping in asyncio.wait_for(run_in_threadpool(...), timeout=8) would close that gap.",
+    "CarDrLogo.jsx: clean <img src='/cardr_logo.png' data-testid='cardr-logo' className='h-9 w-auto select-none'/> — no inline SVG/lucide Car icon anywhere. cardr_logo.png is a real 348x48 transparent PNG served by the static frontend (verified PNG magic bytes via GET /cardr_logo.png).",
+    "Login.jsx + Sidebar use the same CarDrLogo component — single source of truth, good."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter5_520_fix.py (new — 12 tests for /api/ resilience under DB-down + concurrent load, login/me while DB down, dashboard 401 enforcement, fail-fast 503 timing, real cardr_logo.png served as image/png)"
+  ],
+  "success_rate": {"backend": "100% (12/12 in test_iter5_520_fix.py)", "frontend": "100% on login + dashboard shell + real-logo (1 minor non-blocking UX gap: charts stuck on 'Loading...' instead of error/empty state when data 503s)"},
+  "test_credentials": "parry@cardr.com / demo123 (works while RDS is unreachable — Mongo-backed)",
+  "seed_data_creation": "None (read-only against MongoDB users + live RDS prod_obdiq_db)",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "RDS is intentionally unreachable from container egress (AWS SG not whitelisted) — this is the platform reality, NOT a code bug. 520-fix is verified. Run the full backend suite with `python -m pytest backend/tests/ -p no:xdist -o addopts=''` (pytest.ini's default xdist parallel can mis-collect). The single new file added this iteration is /app/backend/tests/test_iter5_520_fix.py — keep it in regression. Two optional polish items remain: (a) make trend chart cards show an error/empty state when their fetch 503s, (b) close the 502-under-burst gap by either lowering connect_timeout to 3s or porting dashboard endpoints to async with an asyncio.wait_for guard.",
+  "rca of the issue": "Original 520: PooledDB with mincached>0 was opening MySQL connections at startup against an unreachable RDS, causing the FastAPI process to spend its early seconds blocked on TCP SYN retries — Cloudflare/ingress saw the origin as unresponsive and emitted 520. Fix verified: get_pool() is now lazy with mincached=0 so the backend boots instantly; '/api/' is async def + DB-free so the health/liveness path never touches RDS; MYSQL_CFG connect_timeout=5 + _run retry=2 gives a 10s upper bound on a single failing DB call instead of hanging on TCP SYN backoff; the pymysql.err.MySQLError exception handler returns a clean JSON 503 instead of a 500 traceback. Empirically, under 8 concurrent DB-down requests, the /api/ root still responds in <3s (validated across 3 in-flight samples) — origin is no longer blackholed. The only residual ingress-layer artifact is occasional 502 stragglers for the dashboard calls themselves under burst (upstream read-timeout outrace our 10s 503), which is outside the 520-fix spec but called out as a follow-up in action_items."
+}

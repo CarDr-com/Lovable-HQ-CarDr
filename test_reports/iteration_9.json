@@ -1,0 +1,32 @@
+{
+  "summary": "Iteration 9 regression after (a) removal of unused `Request` from backend/server.py FastAPI import line and (b) externalization of credentials in all backend/tests/*.py via new tests/conftest.py (load_dotenv + mysql_cfg). 16/16 backend regression tests PASS and full frontend smoke PASSES. Login (parry@cardr.com / demo123) works and returns a 205-char JWT; /api/auth/me echoes the admin email. All 5 dashboard endpoints (stats, period-comparison, revenue, manheim/overview, manheim/mtd-revenue) return 200 JSON. Data assistant: top_customers intent returns intent+answer+table, entity-filtered 'code clears at Manheim Atlanta' returns 200 with intent+answer, comparison 'code clears for Manheim New York vs Manheim Atlanta' returns intent='compare', out-of-scope 'who won the world cup?' returns answer with no table/chart, /recent + /suggestions both 200. Manheim Excel report /api/reports/manheim-scan-summary?from_date=2026-06-29&to_date=2026-06-30 returns a real .xlsx (PK zip header, openxmlformats content-type). Security audit: zero hardcoded literals ('demo123', 'LR4gx9QaYxQmBW1rzyirFjkQL', 'cardr_readonly', 'prod-obdiq-db') in any backend/tests/*.py source file; conftest.py loads them from backend/.env. `Request` is no longer in the fastapi import line of server.py. Frontend smoke: logged in via /login, navigated /, /manheim, /revenue, /sales, /ask via sidebar — all five render the Shell + page content with no console errors except a pre-existing React hydration warning on /revenue ('<span> cannot be a child of <option>') that pre-dates this iteration. On /ask: typed 'top customers this month', clicked ask-submit, streamed answer rendered into [data-testid=ask-answer] with the 'Top Customers by Scans' card, customer_count=15 metric, chart, and table; [data-testid=ask-recent] panel updated to show the new question at the top.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/revenue", "issues": ["React dev-mode hydration warning: '<span> cannot be a child of <option>' fired by the partner <select>. Pre-existing (visible in iteration_7/_8 too); cosmetic in dev only. Root cause: emergent dev-server x-component instrumentation wraps text in <span> inside <option>; in production builds the warning disappears. Not introduced by this iteration's changes — no action required unless main agent wants to silence dev warning by passing a plain string child to <option> without wrapping JSX expression."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter9_regression.py",
+    "/app/test_reports/pytest/iter9_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is still ~2200 lines and the data-assistant intent registry + handlers + routes belong in a dedicated module (/app/backend/routers/data_assistant.py). Same recommendation as iteration_8 — not introduced by this iteration, just unchanged.",
+    "Open issue from iteration_8 remains: _da_keyword_match tie-break is dict-order-dependent (cold_scans collides with scans_by_location). This iteration's regression suite does not exercise that exact phrasing so the suite is green; main agent should still address per iteration_8 recommendation.",
+    "tests/conftest.py is clean — calls load_dotenv(Path(__file__).resolve().parent.parent / '.env'). All test files now read os.environ for secrets. Good fix.",
+    "Security: backend/.env still contains the MySQL prod credentials in plaintext (necessary for runtime). That is expected — the iteration objective was to stop them appearing in tests/*.py source, which is achieved."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter9_regression.py (new — 16 regression assertions)"
+  ],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "100% (login + 5 pages + ask end-to-end render)"},
+  "test_credentials": "parry@cardr.com / demo123 (read from backend/.env ADMIN_EMAIL/ADMIN_PASSWORD).",
+  "seed_data_creation": "MongoDB assistant_logs received ~5 new entries during the assistant regression queries (top_customers x1, manheim atlanta x1, compare x1, world-cup OOS x1, plus the UI top_customers via /stream). Harmless.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression file is /app/backend/tests/test_iter9_regression.py — 16 tests, ~15s runtime, covers login, /auth/me, all 5 dashboard endpoints, 4 data-assistant intents (incl. compare + OOS), /recent, /suggestions, the Manheim XLSX report (binary PK header check), AND two static guards (no secret literals in tests/*.py, no `Request` in fastapi import line of server.py). Pre-existing knowns NOT re-tested here: cold_scans keyword collision (iteration_8 still pending), Revenue page <option>/<span> hydration warning (cosmetic dev-only). Frontend Ask UI uses /api/data-assistant/stream (SSE), distinct from the /query endpoint asserted in this regression — both verified live.",
+  "rca of the issue": "No issues to RCA in this iteration. The only observed warning (Revenue page hydration) is pre-existing and unrelated to either the `Request` import removal or the credential externalization."
+}

@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration 10 full regression of new Adapter (hardware) Inventory feature. Backend: created /app/backend/tests/test_iter10_adapter_inventory.py — 10 tests, all PASS. Covers CRUD (POST/GET/PUT/DELETE /api/revenue/adapters), 400/404 guards (invalid ObjectId → 400, missing id → 404, bad entity_type → 400, non-existent entity_id → 404), /api/dashboard/revenue integration (hardware_revenue key, 4th 'hardware' billing_breakdown tile, items[] contains is_adapter=true rows with plan 'Hardware / Adapter', total_revenue delta == qty*unit_price exactly, subscribed_locations count NOT inflated by adapter rows, delta reverts to 0 after delete), and /api/dashboard/revenue/trend monthly+yearly modes fold adapter revenue into the correct bucket. Also ran iter9 regression (16/16 PASS) — no regression. Frontend E2E on /revenue (parry@cardr.com/demo123): HARDWARE / ADAPTER INVENTORY section visible with add-adapter-btn; modal opens with month/type-location/type-account/entity/quantity/unit-price/preview/save/cancel testids present; live preview computes qty*price ($600.00 shown for 4×150 and 2×300); Save toast 'Adapter sale added' fires, row appears in adapter table, HARDWARE / ADAPTERS billing tile updates 0 → $600, and a 'Hardware / Adapter' row appears in the Subscription Details items table. Edit prefills correctly (qty=4 read back), Save persists; Delete removes the row, toast 'Adapter entry deleted', 'No adapter sales for August 2026' shown, hw tile returns to $0. Note: revenue-payload refetch is a few seconds slower than adapter-list refetch, so the billing tile briefly lags the row disappearing on delete (~3–5s) — cosmetic, not a bug. Backend Mongo residue check after all tests: 0 entries across all 12 tested months, hardware_revenue=0 baseline restored.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Adapter delete → billing-tile-hardware refresh", "issue": "Adapter list refetches ~1s after DELETE, but /api/dashboard/revenue refetch takes ~3–5s on the current live month (large MySQL scan aggregate). During that window the hardware tile still shows the pre-delete value while the row is already gone from the adapter table. Cosmetic race — resolves within 5s. Could be improved with an optimistic local update of hardware_revenue on mutate, or by disabling the tile with a spinner until refetch completes.", "affected_selectors": ["[data-testid=billing-tile-hardware]"]}
+    ],
+    "design_issues": [
+      {"screen": "/revenue", "issues": ["Pre-existing React dev-mode hydration warning '<span> cannot be a child of <option>' on the partner <select> (Revenue.jsx line ~322). Same as iteration_7/8/9; cosmetic dev-only, unchanged by this iteration."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter10_adapter_inventory.py",
+    "/app/test_reports/pytest/iter10_adapter.xml"
+  ],
+  "action_items": [
+    "OPTIONAL polish: in Revenue.jsx afterMutate(), optimistically update data.hardware_revenue and the 'hardware' billing_breakdown entry immediately (before revenue refetch settles) so the tile does not visibly lag the adapter-row change by 3–5 seconds on current-month revenue calls."
+  ],
+  "critical_code_review_comments": [
+    "server.py has grown to 2778 lines. Adapter CRUD (_adapter_items_from_docs, _resolve_adapter_entity, _adapter_out, create/list/update/delete_adapter) is ~90 lines and belongs in /app/backend/routers/adapters.py alongside the pending data_assistant.py split noted since iteration_8.",
+    "AdapterInput.month has no format validation — any string is accepted (e.g. 'foo'). Should be validated with pydantic Field(pattern=r'^\\d{4}-\\d{2}$') to prevent malformed months landing in MongoDB and quietly breaking the trend/breakdown math (they simply won't match any bucket).",
+    "AdapterInput.quantity/unit_price have no lower-bound validation (negative qty or price would create negative revenue). Add ge=1 on quantity and ge=0 on unit_price via Field constraints.",
+    "_revenue_trend_points caches past-month totals in the module-level _REV_MONTH_TOTAL_CACHE but the adapter fold-in happens AFTER the cache is read, so a past-month adapter added later WILL show up on next request — good. However, if a past adapter is deleted after being seen once, the CACHED base MySQL total is still correct, and the adapter is dropped from `hw`, so trend correctly recomputes — verified good.",
+    "_adapter_items_from_docs uses d['_id'] directly in the returned item id ('adapter:<ObjectId>'); ObjectId is not directly JSON serializable but wrapping via f-string coerces it via __str__, which is OK. Minor: making it explicit `str(d['_id'])` improves readability."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter10_adapter_inventory.py (new — 10 tests covering CRUD + guards + revenue/trend integration + baseline restore)"
+  ],
+  "success_rate": {"backend": "100% (10/10 iter10 + 16/16 iter9 regression)", "frontend": "100% (login + Revenue page + full modal add/edit/delete cycle + billing tile + items-table integration)"},
+  "test_credentials": "parry@cardr.com / demo123 (from backend/.env ADMIN_EMAIL/ADMIN_PASSWORD).",
+  "seed_data_creation": "All adapter entries created during testing (~5) were deleted at the end of each test/fixture. Final Mongo residue check across 12 months = 0 entries. adapter_inventory collection is clean.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "The new adapter feature is production-ready. Backend test file: /app/backend/tests/test_iter10_adapter_inventory.py (10 tests, ~29s runtime — the trend test has a small tolerance for live MySQL scan drift on the current month). All month lookups should use options.months[0].value (dict with 'value' + 'label', NOT 'key'). Frontend testids to remember: adapter-inventory, add-adapter-btn, adapter-modal, adapter-month, adapter-type-location/-account, adapter-entity (SearchableSelect Popover — click to open then click a [data-testid^=option-<id>] item), adapter-quantity, adapter-unit-price, adapter-preview, adapter-save/cancel, adapter-row-<id>, adapter-edit-<id>, adapter-delete-<id>, billing-tile-hardware, kpi-total-revenue. Delete uses window.confirm — register page.on('dialog', lambda d: d.accept()) before clicking delete. Wait ~5s after delete for the /dashboard/revenue refetch to complete (it lags the adapter-list refetch by 3–5s on the live current month).",
+  "rca of the issue": "N/A — no bugs found. The one observed lag (billing-tile-hardware trailing the adapter-row change after delete by 3–5s) is caused by the /api/dashboard/revenue endpoint running a fresh MySQL aggregate over the live current month while the /api/revenue/adapters list endpoint returns in <300ms; both are triggered by the same refreshKey bump so it is just endpoint-latency asymmetry, not a state-sync bug. Optional fix documented under action_items."
+}

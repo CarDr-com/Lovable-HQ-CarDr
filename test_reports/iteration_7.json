@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 7: Tested redesign items 3-15 across Dashboard, Revenue, and Manheim tabs. Backend: 11/11 pytest assertions pass against the live preview backend (revenue payload, billing_breakdown with subscription/usage/hybrid, period-comparison for today/week/month/quarter, stats.most_active_locations mom_pct+is_new, manheim overview active_locations, manheim mtd change_pct + items array, owner-assignment PUT+GET persistence for arbitrary entity and partner:10). Frontend Revenue (items 8/9/10/11) and Manheim (items 12/13/14/15) verified end-to-end including owner-assignment persistence across reload for both revenue-owner-<id> and manheim-owner. Dashboard (items 3-7) testids all present and period selector switches cleanly, BUT Most Active Locations panel renders 'No scans in range' (stats.most_active_locations appears empty in UI even though backend curl returns rows) and the SCANS THIS MONTH stat tiles show Best Day=0, Daily Avg=0, Days=1 — these look incorrect for a month with 28,112 scans.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Dashboard / StatCards (Most Active Locations)", "issue": "Renders 'No scans in range' on /dashboard with default date range (Jun 2026) even though /api/dashboard/stats returns most_active_locations with mom_pct/is_new populated. Item 7 cannot be visually verified because list is empty. Likely a date-range mismatch between Dashboard.jsx and what /api/dashboard/stats expects.", "selector": "[data-testid=\"stat-most-active-location\"]", "priority": "HIGH"},
+      {"component": "Dashboard / Scans This Month tile (period-comparison sub-tiles)", "issue": "Best Day=0, Daily Avg=0, Days=1 inside stat-scans-this-month even when SMT card itself reads 28,112 (+28.9% vs last month) and Projected=33,362. The period-comparison BEST_DAY/DAILY_AVG/DAYS values are not being populated correctly on Dashboard (backend payload contains them per the curl smoke test).", "selector": "[data-testid=\"stat-scans-this-month\"]", "priority": "HIGH"},
+      {"component": "Manheim total row", "issue": "Total row shows the % column value (100%) but there is no explicit '% of Total' header text in the table; item 15 spec asked for a '% of Total' column. Minor labeling issue — the data column exists, just the header text isn't 'of Total'.", "selector": "[data-testid=\"manheim-mtd-total\"]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Dashboard most_active_locations rendering", "issue": "Backend /api/dashboard/stats returns populated most_active_locations with mom_pct/is_new (verified via pytest+curl), but frontend renders empty list with 'No scans in range' on default load. Frontend likely passes from/to or partner params that filter the result to empty.", "affected_selectors": ["[data-testid=\"stat-most-active-location\"]", "[data-testid=\"most-active-loc-0\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "Revenue page initial load", "issues": ["Hero card shows '***' placeholders and 'Loading trend...' for ~1-2s while /api/dashboard/revenue resolves — fine but a skeleton would be smoother."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter7_items_3_15.py",
+    "/app/test_reports/pytest/iter7.xml"
+  ],
+  "action_items": [
+    "Investigate why Dashboard.jsx renders empty Most Active Locations list — verify the params passed to GET /api/dashboard/stats and ensure they match what the backend expects (date range filter).",
+    "Wire up BEST_DAY / DAILY_AVG / DAYS values inside stat-scans-this-month — backend period-comparison returns them but the UI shows 0/0/1.",
+    "Optional: add a '% of Total' header text to the Manheim Revenue by Location table for item 15 clarity (the column exists; just the header label is missing)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 1750 lines — still well over the 700-line guideline. Sales, Revenue, Manheim, and Dashboard endpoints should be split into routers (api/sales.py, api/revenue.py, etc.) for maintainability.",
+    "CORS middleware has allow_credentials=False with allow_origins from env defaulting to '*'. JWT is in localStorage so no cookies needed, but if any httpOnly-cookie auth is added later this default '*' will be unsafe — consider failing closed when CORS_ORIGINS is unset.",
+    "Frontend Revenue page renders 270 <select data-testid=revenue-owner-*> dropdowns simultaneously — for very large account lists this could become a perf concern. Consider lazy-rendering rows or virtualizing the table.",
+    "Pre-existing platform dev-overlay warning about <span> inside <option> (acknowledged in agent_to_agent_context_note) is harmless but spams the console — long-term, the dev overlay should not instrument <option> children."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter7_items_3_15.py (new)"
+  ],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "~80% — Revenue 4/4, Manheim 4/4, Dashboard 2/5 (period selector ✓, comparison chart ✓; Most Active Locations empty, period-comparison sub-tiles show zeros, code-cleared/arbitration sub-labels OK)"},
+  "test_credentials": "parry@cardr.com / demo123 — works.",
+  "seed_data_creation": "MongoDB owner_assignments collection gained one TEST_entity_<ts> -> TEST_Owner_<ts> doc and partner:10 was updated to a TEST_MAN_<ts> name then later overwritten to 'Doug' via the UI test. Revenue account 'iaa-sdk' sales_owner persisted as 'Doug'. All harmless residual entries.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Revenue and Manheim tabs are fully validated for items 8/9/10/11/12/13/14/15. Owner-assignment PUT/GET persists. Dashboard items 3 (period selector), 5 (chart-period-comparison + pc-current-total/pc-prior-total/pc-growth) and 6 (code-cleared/arbitration revenue sub-labels) all render correctly. Items 3 (Best Day/Daily Avg/Days sub-tiles inside stat-scans-this-month) and 7 (Most Active Locations MoM / NEW badges) still need backend integration fix on the Dashboard page — backend payload contains data but UI is not surfacing it. test_iter7_items_3_15.py is the regression file for next iteration.",
+  "rca of the issue": "Dashboard 'Most Active Locations' empty list RCA: /api/dashboard/stats works in isolation (curl + pytest both return non-empty most_active_locations), but Dashboard.jsx likely passes a from/to or partner_id filter that scopes the query to a window with no data (e.g., a default 'today' range when component first mounts). Recommend: inspect the network tab on /dashboard load to see exact query params on /api/dashboard/stats, and trace why server returns []. The Best Day=0/Daily Avg=0 likely shares the same root cause — frontend hands stats endpoint a range or partner filter that returns zeros, while period-comparison endpoint uses a different (correct) range producing 28,112 SMT total."
+}

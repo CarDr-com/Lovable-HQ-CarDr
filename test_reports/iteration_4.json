@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 4 — verified the new feature batch on the live RDS dashboard: (1) Daily & Monthly trend now report TOTAL = APP + SDK and match the MySQL TOTAL_FILTER within drift; (2) Module dropdown filter (transmission/engine/abs/airbag/body/hvac/steering/tpms) works on /api/dashboard/scans and is returned by /api/filters; (3) Scan-table rows expose scan_report_url + arbitration_report_url (null when no arbitration) and the UI renders them as new-tab anchors with data-testid scan-report-link-{i} / arbitration-report-link-{i}; (4) Standalone SCANS BY LOCATION ranking chart is removed — only the Top-10 Most Active Locations card remains and clicking entry 0 filters the table; (5) Partner Volume chart is full width; (6) H1 + header layout updated. 7/7 new feature tests pass; full regression 34/34 (test_cardr_backend.py + test_new_features.py + test_iter4_features.py). One real bug found: browser TAB TITLE returns 'Emergent | Fullstack App' instead of 'CarDr Scan Intelligence Dashboard' — the static <title> in public/index.html is being overridden by the Emergent main script at runtime.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "public/index.html / global",
+        "issue": "Browser TAB title at runtime is 'Emergent | Fullstack App' (likely overwritten by https://assets.emergent.sh/scripts/emergent-main.js), but the requirement says the tab title must read 'CarDr Scan Intelligence Dashboard'. The static <title> tag is correct; it's overridden post-load. Fix by setting document.title in App.jsx/Dashboard.jsx (useEffect) on every render, e.g. useEffect(() => { document.title = 'CarDr Scan Intelligence Dashboard'; }, []);",
+        "selector": "document.title",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter4_features.py",
+    "/app/backend/tests/test_new_features.py",
+    "/app/backend/tests/test_cardr_backend.py",
+    "/app/test_reports/pytest/iter4.xml",
+    "/app/test_reports/pytest/all_iter4.xml"
+  ],
+  "action_items": [
+    "Fix browser tab title: add useEffect(() => { document.title = 'CarDr Scan Intelligence Dashboard'; }, []) in Dashboard.jsx (or App.jsx) so the Emergent main script does not leave the title as 'Emergent | Fullstack App' after mount."
+  ],
+  "critical_code_review_comments": [
+    "server.py TOTAL_FILTER = is_deleted=0 AND (SDK_ONLY OR (APP_ONLY AND is_demo_scan=0)) is correctly applied to BOTH daily-trend and monthly-trend; verified against direct MySQL on the live month (daily diff <= 50 per day, monthly diff <= 200, drift expected).",
+    "MODULE_MAP uses CAST(s.modules AS CHAR) LIKE %term% — works but is non-sargable; on the current data volume it's fine. If scans table grows, consider JSON_CONTAINS or a generated column index for s.modules.",
+    "/api/dashboard/scans LEFT JOIN scan_abritrations correctly nulls arbitration_report_url when no arb; spot-checked: 79 arbitrations exist 2026-05-25..06-24 (applicable=1, risk in HIGH/MED/LOW/CRITICAL) and the API returns URLs only for those rows.",
+    "REPORT_BASE_URL is env-driven (default https://prods.obdiq.com) — good. scan_report_url uses scans.id (PK), not scanId; arbitration link uses same PK with /arbitration-report/. Note: actual external PDF URL pattern is best-guess per the request — external 404 is out of scope.",
+    "ScanTable.jsx renders scan-report-link-{i} always and arbitration-report-link-{i} only when arbitration_report_url is non-null (otherwise a greyed-out ShieldAlert icon span — no anchor, no testid). Matches spec.",
+    "Filters.jsx Select numeric=false branch is used only for the module dropdown, others remain numeric for FK ids — clean implementation.",
+    "Dashboard.jsx dimParams now propagates module into daily/monthly trend params — confirmed the trends honor the module filter.",
+    "StatCards.jsx Top-10 location card has no overflow-y-scroll; 10 buttons fit inside min-h-[330px] with justify-between. No duplicate location ranking chart anywhere in the page.",
+    "PartnerVolumeChart is now rendered full-width (no longer in a 2-col grid).",
+    "BUG: public/index.html <title> is correct but the runtime title is overridden by emergent-main.js. Fix in JS (useEffect setting document.title) — cannot be fixed in HTML alone."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter4_features.py (new — 7 tests for SDK-inclusive trends, module filter, report links, unauth)"
+  ],
+  "success_rate": {"backend": "100% (7/7 new + 34/34 full regression)", "frontend": "92% (all UI flows verified; 1 bug: tab title)"},
+  "test_credentials": "parry@cardr.com / demo123",
+  "seed_data_creation": "None (read-only against live RDS prod_obdiq_db)",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend covered by 3 pytest files: test_cardr_backend.py (legacy), test_new_features.py (iter3), test_iter4_features.py (iter4). Run with `python -m pytest backend/tests/ -p no:xdist -o addopts=''` because the pytest.ini's default addopts uses xdist on parallel workers which trips when collection fails. Live MySQL allowed from container (whitelisted). Today (ET) totals: app_plus_sdk=1,147 (APP 1,026 + SDK 121); SCANS THIS MONTH 24,838. Arbitrations exist only in 2026-05-25..2026-06-24 window (79 rows, applicable=1, risk HIGH/MED/LOW/CRITICAL). Module 'transmission' has many rows in 2026-06 — easy to validate Module dropdown.",
+  "rca of the issue": "Tab title bug RCA: public/index.html sets <title>CarDr Scan Intelligence Dashboard</title> correctly, but the inline script https://assets.emergent.sh/scripts/emergent-main.js (loaded in <head>) overwrites document.title to 'Emergent | Fullstack App' after the page mounts. Confirmed via Playwright: page.title() returns 'Emergent | Fullstack App' while the H1 (which is React-rendered) shows 'CarDr Scan Intelligence Dashboard'. Mitigation: set document.title programmatically inside a useEffect on app mount; React will re-apply after the Emergent script has run. Code: useEffect(() => { document.title = 'CarDr Scan Intelligence Dashboard'; }, []); in App.jsx or Dashboard.jsx."
+}

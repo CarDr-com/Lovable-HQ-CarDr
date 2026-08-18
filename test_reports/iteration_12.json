@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 12 — America's Auto Auction Greer location subscription override feature. Created /app/backend/tests/test_iter12_loc_sub_overrides.py (10 tests, ALL PASS with -n0). Verified: (a) GET /api/revenue/location-overrides returns the seeded Greer override — location_id=659, partner_id=12, plan_id=41, plan_name='200 MIN PER MO 2.00 A SCAN', subscription_price=200.0, start_date='2026-07-01', end_date=null, status='active'; (b) seed_location_sub_overrides startup handler is idempotent — exactly ONE active Greer override exists after restart; (c) POST creates + DELETE removes an override, cache invalidated so changes reflect immediately; (d) DELETE /api/revenue/location-overrides/{id} returns 400 for malformed id and 404 for missing id; (e) GET /api/dashboard/revenue?month=2026-07&partner_id=12 items[] contains BOTH Greer (id='ov-…', scans=267, revenue=$534, plan='200 MIN PER MO 2.00 A SCAN', billing_model='$200 min (100 scans) + $2/scan over · renews monthly') AND Atlanta (scans=179, revenue=$358); AAA July net_cardr_revenue=total_revenue=$892 (=534+358, matches spec 200 base + (267-100)*2 = 534); (f) Aug 2026 AAA both locations present, partner total=$560; (g) June 2026 AAA (before start_date 2026-07-01): Greer EXCLUDED, only Atlanta $200; (h) Location 661 Atlanta appears EXACTLY ONCE (no double-billing when both MySQL sub + Mongo override could match — MySQL takes precedence, override skipped). Frontend E2E on /revenue with month=2026-07 and Partner filter='America's Auto Auction' (parry@cardr.com/demo123): hero KPI (kpi-total-revenue) shows 'Net Revenue to CarDr / Month $892 +123% vs June 2026 · $400'; subscribed-locations card shows '2'; TOP LOCATIONS chart shows both Greer + Atlanta AAA rows; REVENUE BY PLAN pie shows '200 MIN PER MO 2.00 A SCAN $892'; MIN+USAGE breakdown card = $892 (100% of total revenue for AAA filter); items rows for Greer $534 and Atlanta $358 both render. All backend & frontend integration verified.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/dashboard/revenue?partner_id=12 (without month param)", "issue": "Returns HTTP 500 when month query param is omitted (observed during the frontend's brief transient state right after selecting a partner but before selecting a month). Endpoint should either default to current month or return 400 with a clear validation error. Pre-existing — not related to the Greer override feature. Frontend recovers on next fetch when month is set."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Revenue.jsx partner <select>", "issues": ["Pre-existing React hydration warning `<span> cannot be a child of <option>` on line 199 — unchanged since iter11. Cosmetic dev-only. Fix: render `p.name` directly inside <option> instead of wrapping in <span>."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter12_loc_sub_overrides.py",
+    "/app/test_reports/pytest/iter12_loc_sub.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: harden GET /api/dashboard/revenue to default month to current month (or return 400) when month is omitted, instead of 500 (pre-existing).",
+    "OPTIONAL (carried from iter11): remove <span> wrapper inside <option> in Revenue.jsx line ~199 to silence React hydration warning."
+  ],
+  "critical_code_review_comments": [
+    "`_load_loc_sub_overrides_sync` opens a fresh pymongo MongoClient on every cache-miss instead of reusing a module-level sync client (see line 275–279). At 60s TTL this is low-frequency, but under heavy revenue traffic with cache invalidation each admin write causes a brief connection storm. Consider caching a module-level `_pm_sync_client` similar to how DealerLink code reuses connections.",
+    "The override merge logic in `_build_revenue_items` (~line 1220) does not currently propagate a `_override` flag through to the API item response; internal marker is set on the dict but items in the response can only be identified via `id` prefix 'ov-'. Not a bug, but adding an explicit `source: 'override' | 'mysql'` field would make debugging + audit trails easier for admins.",
+    "In `_month_revenue_total` section E (line 1725), the override merge loop only handles plan_id == MIN_USAGE_PLAN_ID (41). If future overrides use a different plan_id (e.g. fixed monthly $200), they'd be counted in `_build_revenue_items` (per-line items) but MISSED in the totals engine. Consider either (a) restricting the override schema to plan 41 only via Pydantic validation, or (b) generalising section E to handle any plan_id present in overrides.",
+    "`LocSubOverrideInput` accepts arbitrary `plan_id` (int) but the revenue engine only handles plan_id=41 correctly. Add explicit validator: `@validator('plan_id') def only_min_usage(cls, v): if v != 41: raise ValueError('only plan_id=41 supported')` OR document/generalise.",
+    "The seed handler `seed_location_sub_overrides` uses `$setOnInsert` which is correct for idempotency, but if the schema evolves (e.g. add a new field), existing seeded doc won't be updated. Consider also setting a `schema_version` field and reconciling on startup."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter12_loc_sub_overrides.py (new — 10 tests)"
+  ],
+  "success_rate": {"backend": "100% (10/10 iter12 tests)", "frontend": "100% (KPI $892, subscribed-locations=2, both Greer+Atlanta rendered)"},
+  "test_credentials": "parry@cardr.com / demo123 (from /app/memory/test_credentials.md).",
+  "seed_data_creation": "None persisted by tests. The test_create_and_delete_override case creates a TEST_ override for location_id=999999 then deletes it (verified removed). Greer override (location_id=659) is seeded by backend startup handler — already present, tests only READ it.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run iter12 tests with `pytest /app/backend/tests/test_iter12_loc_sub_overrides.py -v -n0`. The Greer override lives in Mongo collection `location_subs_override` and is seeded idempotently on backend startup (location_id=659, partner_id=12, plan_id=41, start_date='2026-07-01'). Its API item id is prefixed 'ov-<mongo_id>'. Expected revenue values: July 2026 AAA total=$892 (Greer $534 [scans=267] + Atlanta $358 [scans=179]); Aug 2026 AAA=$560; June 2026 AAA=$200 (Atlanta only). Frontend testids: revenue-month-select, revenue-partner-select (partner value='12' = AAA), kpi-total-revenue. NOTE: Wait AT LEAST 6–8 seconds after applying both month + partner filters — the /api/dashboard/revenue call is ~2–3s and the trend endpoint fires in parallel; without enough wait, KPI shows '…' (loading state) and items look empty. Ignore the transient 500 on `/api/dashboard/revenue?partner_id=12` (no month param) — it's a pre-existing bug fired momentarily by the frontend before month is applied.",
+  "rca of the issue": "User reported that America's Auto Auction has TWO physical locations (Greer + Atlanta GA) but the Revenue UI only showed Atlanta because MySQL has no `subscriptions` row for Greer (location_id=659). Since MySQL is READ-ONLY, the fix uses a new MongoDB collection `location_subs_override` with a sync in-memory cache (60s TTL). The revenue engine merges MySQL subs + Mongo overrides in both `_build_revenue_items` (per-line items) and `_month_revenue_total` section E (totals). Greer is auto-seeded on backend startup via `seed_location_sub_overrides` (idempotent upsert with `$setOnInsert`). Verified: July 2026 AAA now shows both locations, total $892 (Greer=$534 = 200 + (267-100)*2, Atlanta=$358 = 200 + (179-100)*2); June 2026 (before start_date) correctly EXCLUDES Greer; MySQL takes precedence for locations that already have a MySQL subscription (no double-billing). All 10 pytest cases pass and frontend rendering verified with KPI=$892 net_cardr_revenue."
+}

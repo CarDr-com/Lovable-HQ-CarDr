@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 11 full regression of the DealerLink Historical Invoice + Authoritative Override feature. Created /app/backend/tests/test_iter11_dealerlink_invoice.py — 13 tests, all PASS (must run with -n0 due to shared authoritative override state). Verified for month=2026-07: (a) summary.invoice_total == summary.gross_revenue == $48,729 (SUM of subscription_price, no commission deducted); (b) summary.package_summary present and reconciliation.package_summary_total == reconciliation.customer_rollup_total invariant holds; (c) FIXED_PACKAGE named specials OXMOOR gross=$2,200 / Lynch $900 / Dutch Miller Kia CDJR of Charleston $825 all show pricing_type=FIXED_PACKAGE, commission_dollars=$0.00, commission_label='FIXED'; (d) PUT /api/reseller/dealerlink/authoritative with authoritative_total=38803.04 successfully overrides — summary.invoice_total=$38,803.04, summary.computed_invoice_total=$48,729, reconciliation.status='VARIANCE', reconciliation.variance=$9,925.96 (=48729.00-38803.04); (e) PUT with authoritative_total=null clears the override; (f) GET /api/dashboard/revenue?month=2026-07 returns both total_revenue and net_cardr_revenue fields (net <= gross). Frontend E2E on /revenue with month=2026-07 (parry@cardr.com/demo123): hero KPI card (data-testid=kpi-total-revenue) label is 'NET REVENUE TO CARDR / MONTH'; recap-invoice-total shows 'Historical Invoice Total' $48,729 with 'Billed to DealersLink · no commission' subtitle; recon-banner shows Computed/Package Rollup/Authoritative/Variance columns with status OK; pkg-summary 'Order Summary · by package' includes 50/100/25 Scan Package rows + DLCustom-1100 ($2,200) + DLCustom-? ($1,725 for Lynch+Dutch Miller); commission-analytics section is present, labeled 'Internal Commission Analytics · not included in invoice total', visually subordinate (darker bg, smaller cards) and shows Net Revenue to CarDr $36,484.32; FIXED PACKAGE ACCOUNTS row group shows OXMOOR/Lynch/Dutch Miller with 'FIXED' commission label and correct gross amounts. Additionally fixed one real backend bug (see backend_issues).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/reseller/dealerlink/authoritative", "issue": "Original code called float(body.authoritative_total) BEFORE the None-check, so clearing the override with authoritative_total=null returned HTTP 500 (TypeError: float() argument must be a string or a real number, not 'NoneType'). FIXED in /app/backend/routers/reseller.py — the None-check now runs before float() conversion. Verified with test_clear_override + subsequent report reverts to status=OK."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "DealerLink Order Summary · by package (pkg-summary table)", "issues": ["Lynch Auto Group ($900) and Dutch Miller Kia CDJR of Charleston ($825) both have included_scans=0 in the special_account_pricing seed, so they aggregate into a single row labeled 'DLCustom-?' with qty=2 and amount=$1,725. Suggestion: either seed these two rows with a non-zero included_scans, or fall back to the customer_name when package_size is 0/None so each fixed-package row surfaces distinctly in the Order Summary (currently they only appear individually in the FIXED PACKAGE ACCOUNTS table below)."]},
+      {"screen": "/revenue hero KPI card (kpi-total-revenue)", "issues": ["Pre-existing React dev-mode hydration warning '<span> cannot be a child of <option>' on the partner <select> (Revenue.jsx line ~199). Cosmetic dev-only, unchanged since iteration_7–10."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter11_dealerlink_invoice.py",
+    "/app/test_reports/pytest/iter11_dealerlink.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: consider labeling the 'DLCustom-?' Order Summary row with the customer name (or 'DL Custom-Fixed') when package_size is 0, so Lynch $900 and Dutch Miller $825 appear as distinct rows instead of aggregated into one qty=2 row."
+  ],
+  "critical_code_review_comments": [
+    "routers/reseller.py has grown to ~1400 lines. _build_dealerlink_report alone spans ~275 lines and mixes DB fetch + row assembly + package summary + reconciliation + slab aggregation. Extract package_summary + reconciliation builders into dedicated helpers for readability and unit-testability.",
+    "The set_authoritative endpoint originally called float(body.authoritative_total) before the None-check, causing HTTP 500 on clear. Now fixed. Recommend adding a pytest guard on POST/PUT endpoints that accept Optional[float] to catch similar float(None) traps.",
+    "_build_dealerlink_report references a stale block 'authoritative_doc = None (populated by the async endpoint layer, not here)' — dead code from a prior design. Should be removed since _apply_authoritative in the route layer does this cleanly now.",
+    "The package_summary label for FIXED_PACKAGE rows with package_size in (0, None, '?') collapses different customers into one bucket ('DL Custom-?'). Consider `pkg_label = f\"DL Custom-{r['customer_name']}\"` (or fall back to customer_name) so each contractual fixed customer surfaces distinctly.",
+    "Frontend Revenue.jsx line ~199 <option><span>{p.name}</span></option> still triggers a React hydration warning. Wrapping <span> inside <option> is invalid HTML; render p.name directly."
+  ],
+  "updated_files": [
+    "/app/backend/routers/reseller.py (moved None-check before float() in set_authoritative endpoint to fix HTTP 500 on override clear)",
+    "/app/backend/tests/test_iter11_dealerlink_invoice.py (new — 13 tests, must run with -n0)"
+  ],
+  "success_rate": {"backend": "100% (13/13 iter11 tests)", "frontend": "100% (KPI label + all 5 DealerLink sections verified)"},
+  "test_credentials": "parry@cardr.com / demo123 (ADMIN_EMAIL/ADMIN_PASSWORD from backend/.env).",
+  "seed_data_creation": "None persisted. Test module fixture PUT/DELETEs dealerlink_authoritative for month=2026-07 at start and end. Final MongoDB state verified clean.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run iter11 tests with pytest -n0 (single worker) because they share the dealerlink_authoritative Mongo doc for month=2026-07 — xdist parallel workers race on the override state. Frontend testids to remember: kpi-total-revenue (hero, now shows 'Net Revenue to CarDr / Month'), recap-invoice-total (Historical Invoice card), recap-invoice-amount, recon-banner, recon-authoritative, pkg-summary + pkg-row-<i>, commission-analytics (subordinate), recap-standard-gross/-commission/-standard-net/-fixed-rev/-total-due. Note CSS `text-transform: uppercase` on the KPI label means inner_text() returns uppercase — assert case-insensitively. Wait for [data-testid=recap-invoice-total] to appear (not just revenue-month-select) before asserting DL report values — the DL report renders 3–5s after the main revenue payload. July 2026 shows 189 customers, 186 std + 3 fixed, invoice_total=$48,729, dl_commission=$12,244.68, net_cardr=$36,484.32.",
+  "rca of the issue": "The user-reported issue (July 2026 invoice showing wrong amount) was addressed by separating the 'Historical Invoice Total' (SUM of subscription_price, no commission deducted = $48,729) from the 'Net Revenue to CarDr' (post-commission = $36,484.32) and adding an authoritative-override mechanism so admins can pin the source-of-truth invoice number ($38,803.04 INVDL0034). The reconciliation banner now surfaces the delta (VARIANCE $9,925.96) when authoritative differs from computed. All contractual FIXED_PACKAGE rows (OXMOOR $2,200, Lynch $900, Dutch Miller $825) correctly bypass the commission calculation. One backend bug found and fixed during testing: the PUT authoritative endpoint returned 500 when clearing the override (float(None) called before None-check)."
+}

@@ -1,0 +1,44 @@
+{
+  "summary": "Verified the new CarDr Scan Intelligence feature set (3-card layout, Most Active Locations top-10 click-to-filter, Daily/Monthly trend charts) and the location-filter regression. All 9 new backend tests pass (test_new_features.py) and the full regression suite is 27/27 green. Frontend end-to-end verified via Playwright: stat cards (SCANS=912, SCANS THIS MONTH=24,724), TOP 10 locations list, clicking location 0 (Manheim Orlando FL) filters the table to 107 rows showing only that location, Clear restores 25 rows for today, daily area chart and 12-bar monthly chart render with real data, header (APP+SDK SCANS = 912), unauth /api/dashboard/stats returns 401.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/app/backend/tests/test_count_fix.py", "issue": "Pre-existing prior-iteration file uses os.environ['REACT_APP_BACKEND_URL'] (KeyError outside frontend shell) and asserts removed fields (scans_total/cars_with_code_resets/codes_detected). Excluded from this iteration's run; harmless but should be deleted or rewritten."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_new_features.py",
+    "/app/backend/tests/test_cardr_backend.py",
+    "/app/test_reports/pytest/new_features.xml",
+    "/app/test_reports/pytest/all.xml"
+  ],
+  "action_items": [
+    "Optionally delete or update /app/backend/tests/test_count_fix.py — it still asserts the removed scans_total/cars_with_code_resets/codes_detected fields and uses os.environ['REACT_APP_BACKEND_URL'] without default. Doesn't affect production code."
+  ],
+  "critical_code_review_comments": [
+    "server.py /api/dashboard/stats correctly composes scans_period (APP_ONLY + ET period), scans_month (APP_ONLY + ET month range using _et_month_start_utc), and most_active_locations (top 10 incl. id). Verified scans_month against direct MySQL count — exact match.",
+    "_et_month_start_utc handles month rollover correctly (uses year*12 + month-1 math) and converts ET start-of-month to UTC string for the indexed `created` column — efficient.",
+    "/api/dashboard/scans decorator restored — the prior 404 bug that broke location-click filtering is gone; verified the table loads non-zero rows for the clicked location.",
+    "daily-trend and monthly-trend respect optional partner/account/location/user filters but intentionally ignore date — matches Dashboard.jsx which sends only dimParams. Correct.",
+    "Frontend Dashboard.jsx onLocationClick sets location_id, resets page to 1, scrolls to #scan-table-section, and shows a sonner success toast — good UX. activeLocationId highlight wired through StatCards.",
+    "StatCards uses data-testid='stat-most-active-location' and per-row data-testid='most-active-loc-{i}' (0..9) — all selectors used in the spec are present.",
+    "Minor: ScanCharts.DailyTrendChart hides every 3rd X-tick (interval=2) which is fine for ~30 day month. MonthlyTrendChart interval=0 shows all 12 month labels.",
+    "Backend uses DBUtils PooledDB with ping=1; no 500s observed; tests are fast (<7s total)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_new_features.py (new — 9 tests covering new shape, daily/monthly trends, location-filter regression, unauth)",
+    "/app/backend/tests/test_cardr_backend.py (updated stats assertion to new field set scans_month + most_active_locations; removed scans_total/cars_with_code_resets/codes_detected expectations)"
+  ],
+  "success_rate": {"backend": "100% (9/9 new feature tests + 18/18 prior regression in test_cardr_backend.py = 27/27)", "frontend": "100% (all 3 stat cards, 10 clickable locations, daily/monthly charts populated, location filter populates table with non-zero rows, Clear works, 401 without token)"},
+  "test_credentials": "parry@cardr.com / demo123",
+  "seed_data_creation": "None (read-only dashboard on live RDS)",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Live MySQL data grows each run, so use diff tolerances (current tests use abs diff <= 100 for scans_month). Direct MySQL via pymysql is allowed from the container (IP whitelisted). The DASH page requires waiting for /api/dashboard/stats to return before most-active-loc-{i} buttons exist; use page.wait_for_function on document.querySelectorAll('[data-testid^=\"most-active-loc-\"]').length > 0 (it can take ~5-15s on cold MySQL pool). Key data-testids: stat-scans, stat-scans-this-month, stat-most-active-location, most-active-loc-0..9, chart-daily-trend, chart-monthly-trend, chart-scans-by-partner, chart-scans-by-location, scan-table, scan-row-{i}, prev-page, next-page, clear-button, search-button.",
+  "rca of the issue": "The decorator @api_router.get('/dashboard/scans') had been dropped during a prior refactor, returning 404 when the dashboard requested location-filtered scans. Re-adding the decorator (verified at server.py line 357) restored the route. Confirmed: clicking 'Manheim Orlando FL' in the Most Active Locations card now reloads the Scan Details table with 107 matching rows (was 0 before fix)."
+}

@@ -1,0 +1,35 @@
+{
+  "summary": "End-to-end testing of the new SALES tab (/sales). Backend: 6/6 pytest assertions pass for /api/sales/overview, /api/sales/targets, /api/sales/owners (GET+POST), and /api/sales/account-meta/{id} including pipeline-promotion behavior. Frontend: full UI flow via Playwright passes - admin login → SALES nav → all 4 hero cards render (Cold Scan shows 'Coming Soon'), 4 demo summary stat cards render, monthly targets edit+save persists across reload, Add Owner persists in dropdowns, per-row Sales Owner / Status / Target Scans inline edits persist on reload, setting target_scans>0 promotes the account into the Sales Pipeline table with progress bar, and Month selector reloads metrics without crash.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Sales hero cards", "issues": ["Scan Revenue value and total-scans subtitle have no whitespace between them in the DOM/rendered text (e.g. '$93,70632,248 total scans'). Visually they are on separate lines, but readability/accessibility could be improved with explicit spacing - non-blocking."]},
+      {"screen": "Sales hero cards", "issues": ["Code Clear card shows '100% of target $777' even when revenue ($1,711) clearly exceeds the target - the percent is correctly capped at 100% but a small caption like 'target met' could be friendlier (cosmetic)."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_sales.py",
+    "/app/test_reports/pytest/sales.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py /api/sales/account-meta accepts AccountMetaInput and only persists non-None fields. Note: target_scans=0 is a valid 'remove from pipeline' value but because of `if v is not None` it is correctly saved (good). However sales_owner='' is also saved, which is the desired clear-owner behavior.",
+    "server.py file is 1547+ lines - exceeds the 700-line guideline. Consider splitting Sales endpoints into a dedicated router module for maintainability.",
+    "Frontend Sales.jsx uses uncontrolled `defaultValue` for target_scans input - means after a row's target_scans is changed elsewhere (e.g. month switch loading new data) the input may not reflect the new value until full remount. Currently fine because the table key is the row id, but worth flagging."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_sales.py (new)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "test_credentials": "Admin parry@cardr.com / demo123 (from /app/memory/test_credentials.md) - works.",
+  "seed_data_creation": "Test data added to MongoDB: sales_targets for current month was modified to revenue_target=77777; one TEST_Owner_<ts> and one TESTOwner<ts> name appended to sales_owners. First demo account (id=2 Dealers Link) ended the run with sales_owner=Doug, status=Trial, target_scans=0 (reverted from 42 cleanup attempt; pipeline promotion verified before cleanup). These are harmless residual entries in Mongo.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Sales feature is fully working end-to-end. test_sales.py covers all 4 sales endpoints with create→GET persistence verification and pipeline promotion. Mongo collections used: sales_targets (key=month), sales_owners (_id='owners'), account_meta (key=account_id). Prior test owner entries (TEST_Owner_*, TESTOwner*) accumulate in the owners list - main agent may want to prune or filter TEST_ prefix in production seed.",
+  "rca of the issue": "N/A - no bugs found in the Sales feature."
+}

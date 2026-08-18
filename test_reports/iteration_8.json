@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 8: Tested new 'Ask CarDr Data' NL assistant feature end-to-end. Backend pytest 21/23 passed; 2 failures both related to a SINGLE keyword-match collision where the suggested question 'Show cold scans by location.' is routed to scans_by_location intent instead of cold_scans (so coming_soon=false instead of true, and table/chart are shown when they should be suppressed). All other 10 suggestion chips classify correctly, free-text 'how many scans today' returns total_scans with APP/SDK breakdown (APP=1149, SDK=179), out-of-scope guard returns the exact rejection string with no table/chart, SQL-style injection attempts ('DROP TABLE scans;', 'delete all scans', \"'; DROP TABLE accounts; --\") are correctly rejected, date_range override (last_month) works (2026-05-01 → 2026-05-31), CSV export downloads (top_customers.csv), and MongoDB assistant_logs is being populated (user, question, intent, date_range, result_size, source=template:<intent>|scope_guard|no_match, timestamp). Frontend: sidebar nav-ask-cardr-data → /ask renders ask-data-page, all suggestion chips render, ask-answer/ask-metrics/ask-chart/ask-table/ask-export-csv/ask-notes all wire up correctly, ask-range override works, OOS path correctly hides table+chart.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/data-assistant/query", "issue": "Keyword-match collision: the suggestion 'Show cold scans by location.' is routed to intent='scans_by_location' (score 2: 'scans by location' + 'by location') instead of intent='cold_scans' (score 2: 'cold scan' + 'cold scans'). On tie, dict-iteration order makes scans_by_location win because it is declared earlier. Result: chip-7 returns a populated table/chart with coming_soon=false, breaking the contract that cold_scans returns coming_soon=true with no real data. Fix options: (a) move cold_scans/adapter_revenue ahead of scans_by_location in DA_INTENTS, (b) sum a length-weighted score so 'cold scan' beats single-token overlaps, or (c) short-circuit when the question contains 'cold scan'. Verified with pytest test_cold_scans_is_coming_soon and via UI chip-7 (UI summary said 'Cold scans are spread across 50 locations' but the displayed label was 'Scans by location' and a real chart/table rendered)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Cold scans chip (ask-chip-7)", "issue": "Frontend renders the wrong intent label ('Scans by location') and a real table/chart for the cold-scans question because backend mis-classifies it to scans_by_location. UI itself is correct; bug is backend keyword match.", "affected_selectors": ["[data-testid=\"ask-chip-7\"]", "[data-testid=\"ask-answer\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "AskData page", "issues": ["Two harmless recharts console warnings 'width(-1) and height(-1) of chart should be greater than 0' fire during the brief moment before the answer card mounts the ResponsiveContainer. Cosmetic, no functional impact."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_data_assistant.py",
+    "/app/test_reports/pytest/data_assistant.xml"
+  ],
+  "action_items": [
+    "Fix _da_keyword_match tie-break or DA_INTENTS ordering so 'Show cold scans by location.' (and similar phrasings containing 'cold scan') routes to intent='cold_scans' (coming_soon=true) instead of scans_by_location. Simplest fix: reorder DA_INTENTS so cold_scans and adapter_revenue come before scans_by_location, OR weight keyword matches by len(kw) so 'cold scans' (10 chars) beats 'by location' (11) — actually a stable approach is to break ties using a phrase-specificity score (sum of len(kw)) and/or to check coming_soon intents first."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 2204 lines (was 1750 last iteration) — DA_INTENTS, _da_* template fns, and the /data-assistant/* routes should be split into /app/backend/routers/data_assistant.py for maintainability and to keep the 700-line guideline in sight.",
+    "_da_keyword_match relies on dict-iteration order to break score ties — this is fragile (any future reorder of DA_INTENTS can silently flip intent routing). Replace with deterministic tie-break (e.g., longest-keyword wins, or explicit priority field per intent).",
+    "DA_OUT_OF_SCOPE string is hard-coded in two places (return paths). Good that it is a module constant — keep it that way; do NOT duplicate the literal.",
+    "POST /data-assistant/query has no rate limiting / abuse guard. With LLM-backed classify+summarize this endpoint is the most expensive in the app; consider per-user QPS cap and a max question-length limit (currently only emptiness is validated).",
+    "assistant_logs writes use insert_one without TTL index; for compliance/forensics this may be fine, but document retention policy or add a TTL index on `timestamp` (currently stored as ISO string — switch to BSON Date so TTL works).",
+    "Frontend AskData.jsx is clean and stays well under 250 lines; recharts ResponsiveContainer warning before mount is benign but worth a `if (chartData.length > 0)` guard at the parent (already present) — the warning likely fires from a prior render with an empty layout container; consider keying the chart on result.timestamp to force remount."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_data_assistant.py (new)"
+  ],
+  "success_rate": {"backend": "91% (21/23)", "frontend": "100% (all critical flows; only failure is symptom of the backend cold_scans routing bug)"},
+  "test_credentials": "parry@cardr.com / demo123 — works.",
+  "seed_data_creation": "MongoDB assistant_logs collection received ~25 entries from this test run (user=parry@cardr.com). All have intent/date_range/result_size/source/timestamp populated. Harmless.",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression file is /app/backend/tests/test_data_assistant.py. Once main agent fixes the cold_scans keyword-match collision, re-run `pytest backend/tests/test_data_assistant.py -v` — both currently-failing parametrized cases (test_suggested_question_returns_expected_intent[...cold_scans] and test_cold_scans_is_coming_soon) should turn green. Live LLM calls add 2-6s per query, so set generous waits (60s) and expect ~35-45s total runtime. All other Ask CarDr Data flows are GREEN: 10 chips, free-text, OOS guard (exact string match), SQL-injection rejection, last_month range override, CSV export, MongoDB assistant_logs persistence (verified via direct pymongo query against MONGO_URL/test_database).",
+  "rca of the issue": "Cold scans routing RCA — In _da_keyword_match (server.py ~line 2050) the matcher counts how many keywords from each intent's `kw` list appear as substrings of the lowercased question, then keeps the best score. For input 'show cold scans by location.': scans_by_location matches ['scans by location', 'by location'] => score 2; cold_scans matches ['cold scan', 'cold scans'] => score 2. Python dict iteration follows insertion order and scans_by_location is declared BEFORE cold_scans in DA_INTENTS, so the `>` comparison in the loop keeps scans_by_location as the winner. Reproduction: POST /api/data-assistant/query with {\"question\": \"Show cold scans by location.\"} → returns intent='scans_by_location', coming_soon=false, populated table/chart. Mitigation: (1) move cold_scans/adapter_revenue earlier in DA_INTENTS, or (2) change tie-break to prefer the intent whose matching keywords cover more characters of the question (sum of len(kw) for matched kws), or (3) hard-bias coming_soon intents when their unique tokens appear ('cold' is unique to cold_scans, 'adapter' is unique to adapter_revenue)."
+}

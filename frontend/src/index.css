@@ -1,0 +1,61 @@
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #080c16;
+  --surface: #131a2c;
+  --surface-2: #1a2236;
+  --border: #25304a;
+  --accent: #4f8dfd;
+  --accent-2: #22d3ee;
+  --text: #e8edf7;
+  --muted: #8a99b5;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: 'Manrope', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: var(--text);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(900px circle at 12% -5%, rgba(79,141,253,0.14), transparent 45%),
+    radial-gradient(800px circle at 95% 8%, rgba(34,211,238,0.10), transparent 42%),
+    radial-gradient(900px circle at 50% 120%, rgba(155,109,255,0.10), transparent 50%);
+  background-attachment: fixed;
+}
+
+.font-display { font-family: 'Sora', system-ui, sans-serif; }
+
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2c3850; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #3a4a6b; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-rise { animation: rise .5s cubic-bezier(.16,.84,.44,1) both; }
+
+@keyframes countpop {
+  from { opacity: 0; transform: scale(.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-countpop { animation: countpop .5s ease-out both; }
+
+.glass {
+  background: rgba(19,26,44,0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.7);
+  cursor: pointer;
+}
